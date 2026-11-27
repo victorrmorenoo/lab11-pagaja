@@ -1,0 +1,31 @@
+name: PagaJá — CI/CD
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    name: Construir e testar a imagem
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Baixar o código
+        uses: actions/checkout@v5
+
+      - name: Construir com o Dockerfile
+        run: docker build -t pagaja:${{ github.sha }} .
+
+      - name: Subir o contêiner de teste
+        run: docker run -d --name pagaja-teste -p 127.0.0.1:8080:80 pagaja:${{ github.sha }}
+
+      - name: Verificar se a página responde
+        run: |
+          curl --fail --silent --show-error \
+            --retry 10 --retry-connrefused --retry-delay 1 \
+            http://127.0.0.1:8080/ -o pagina.html
+          grep -qi 'pagaj' pagina.html
