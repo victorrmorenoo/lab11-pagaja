@@ -29,3 +29,54 @@ jobs:
             --retry 10 --retry-connrefused --retry-delay 1 \
             http://127.0.0.1:8080/ -o pagina.html
           grep -qi 'pagaj' pagina.html
+  imagem:
+    name: Publicar imagem no Docker Hub
+    needs: ci
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Construir e publicar imagem
+        env:
+          DOCKER_USER: ${{ secrets.DOCKER_USER }}
+          DOCKER_TOKEN: ${{ secrets.DOCKER_SENHA }}
+        run: |
+          printf '%s' "$DOCKER_TOKEN" | docker login --username "$DOCKER_USER" --password-stdin
+          docker build -t "$DOCKER_USER/pagaja:$GITHUB_SHA" .
+          docker push "$DOCKER_USER/pagaja:$GITHUB_SHA"
+
+  deploy:
+    name: Publicar na EC2
+    needs: imagem
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: pagaja-producao
+      cancel-in-progress: false
+
+    steps:
+      - name: Atualizar o contêiner por SSH
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.EC2_HOST }}
+          username: ${{ secrets.EC2_USERNAME }}
+          key: ${{ secrets.EC2_SSH_KEY }}
+          script: |
+            set -e
+
+            image='${{ secrets.DOCKER_USER }}/pagaja:${{ github.sha }}'
+            sudo docker pull "$image"
+
+            if sudo docker container inspect pagaja >/dev/null 2>&1; then
+              sudo docker rm -f pagaja
+            fi
+
+            sudo docker run -d --name pagaja \
+              --restart unless-stopped \
+              -p 80:80 "$image"
+
+            curl --fail --silent --show-error \
+              --retry 10 --retry-connrefused --retry-delay 1 \
+              http://127.0.0.1/ -o /dev/null
